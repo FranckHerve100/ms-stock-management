@@ -5,6 +5,7 @@ import jakarta.mail.MessagingException;
 import jakarta.mail.internet.MimeMessage;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.mail.MailException;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.scheduling.annotation.Async;
@@ -59,8 +60,12 @@ public class EmailService {
             messageHelper.setTo(destinationEmail);
             mailSender.send(mimeMessage);
             log.info(String.format("INFO - Email successfully sent to %s with template %s ", destinationEmail, templateName));
-        } catch (MessagingException e) {
-            log.warn("WARNING - Cannot send Email to {} ", destinationEmail);
+        } catch (MessagingException | MailException e) {
+            // MailException (Spring, unchecked) couvre notamment les échecs SMTP (adresse invalide,
+            // serveur injoignable) que MessagingException seul ne capturait pas : sans ce catch,
+            // l'exception remontait jusqu'au listener Kafka appelant et déclenchait une tempête de
+            // retries (message rejoué en boucle, notification dupliquée en base à chaque tentative).
+            log.warn("WARNING - Cannot send Email to {} : {}", destinationEmail, e.getMessage());
         }
 
     }
@@ -97,8 +102,12 @@ public class EmailService {
             messageHelper.setTo(destinationEmail);
             mailSender.send(mimeMessage);
             log.info(String.format("INFO - Email successfully sent to %s with template %s ", destinationEmail, templateName));
-        } catch (MessagingException e) {
-            log.warn("WARNING - Cannot send Email to {} ", destinationEmail);
+        } catch (MessagingException | MailException e) {
+            // MailException (Spring, unchecked) couvre notamment les échecs SMTP (adresse invalide,
+            // serveur injoignable) que MessagingException seul ne capturait pas : sans ce catch,
+            // l'exception remontait jusqu'au listener Kafka appelant et déclenchait une tempête de
+            // retries (message rejoué en boucle, notification dupliquée en base à chaque tentative).
+            log.warn("WARNING - Cannot send Email to {} : {}", destinationEmail, e.getMessage());
         }
 
     }

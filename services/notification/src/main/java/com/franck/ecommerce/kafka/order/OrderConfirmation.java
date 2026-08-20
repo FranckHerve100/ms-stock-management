@@ -1,6 +1,6 @@
-package com.alibou.ecommerce.kafka.order;
+package com.franck.ecommerce.kafka.order;
 
-import com.alibou.ecommerce.kafka.payment.PaymentMethod;
+import com.franck.ecommerce.kafka.payment.PaymentMethod;
 
 import java.math.BigDecimal;
 import java.util.List;

@@ -1,7 +1,7 @@
-package com.alibou.ecommerce.notification;
+package com.franck.ecommerce.notification;
 
-import com.alibou.ecommerce.kafka.order.OrderConfirmation;
-import com.alibou.ecommerce.kafka.payment.PaymentConfirmation;
+import com.franck.ecommerce.kafka.order.OrderConfirmation;
+import com.franck.ecommerce.kafka.payment.PaymentConfirmation;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;

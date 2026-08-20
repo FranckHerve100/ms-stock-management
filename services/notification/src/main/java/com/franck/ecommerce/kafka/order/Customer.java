@@ -1,4 +1,4 @@
-package com.alibou.ecommerce.kafka.order;
+package com.franck.ecommerce.kafka.order;
 
 public record Customer(
     String id,

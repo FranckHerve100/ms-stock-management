@@ -1,10 +1,10 @@
-package com.alibou.ecommerce.kafka;
+package com.franck.ecommerce.kafka;
 
-import com.alibou.ecommerce.email.EmailService;
-import com.alibou.ecommerce.kafka.order.OrderConfirmation;
-import com.alibou.ecommerce.kafka.payment.PaymentConfirmation;
-import com.alibou.ecommerce.notification.Notification;
-import com.alibou.ecommerce.notification.NotificationRepository;
+import com.franck.ecommerce.email.EmailService;
+import com.franck.ecommerce.kafka.order.OrderConfirmation;
+import com.franck.ecommerce.kafka.payment.PaymentConfirmation;
+import com.franck.ecommerce.notification.Notification;
+import com.franck.ecommerce.notification.NotificationRepository;
 import jakarta.mail.MessagingException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -13,8 +13,8 @@ import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
 
-import static com.alibou.ecommerce.notification.NotificationType.ORDER_CONFIRMATION;
-import static com.alibou.ecommerce.notification.NotificationType.PAYMENT_CONFIRMATION;
+import static com.franck.ecommerce.notification.NotificationType.ORDER_CONFIRMATION;
+import static com.franck.ecommerce.notification.NotificationType.PAYMENT_CONFIRMATION;
 import static java.lang.String.format;
 
 @Service

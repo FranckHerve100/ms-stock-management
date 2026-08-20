@@ -1,4 +1,4 @@
-package com.alibou.ecommerce.email;
+package com.franck.ecommerce.email;
 
 import lombok.Getter;
 

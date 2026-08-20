@@ -1,4 +1,4 @@
-package com.alibou.ecommerce.notification;
+package com.franck.ecommerce.notification;
 
 import org.springframework.data.mongodb.repository.MongoRepository;
 

@@ -1,4 +1,4 @@
-package com.alibou.ecommerce.exception;
+package com.franck.ecommerce.exception;
 
 import lombok.Data;
 import lombok.EqualsAndHashCode;

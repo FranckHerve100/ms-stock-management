@@ -1,6 +1,6 @@
-package com.alibou.ecommerce.notification;
+package com.franck.ecommerce.notification;
 
-import com.alibou.ecommerce.payment.PaymentMethod;
+import com.franck.ecommerce.payment.PaymentMethod;
 
 import java.math.BigDecimal;
 

@@ -1,7 +1,7 @@
-package com.alibou.ecommerce.payment;
+package com.franck.ecommerce.payment;
 
-import com.alibou.ecommerce.notification.NotificationProducer;
-import com.alibou.ecommerce.notification.PaymentNotificationRequest;
+import com.franck.ecommerce.notification.NotificationProducer;
+import com.franck.ecommerce.notification.PaymentNotificationRequest;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 

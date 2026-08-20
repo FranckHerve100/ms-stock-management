@@ -1,4 +1,4 @@
-package com.alibou.ecommerce.product;
+package com.franck.ecommerce.product;
 
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;

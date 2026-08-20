@@ -1,6 +1,6 @@
-package com.alibou.ecommerce.product;
+package com.franck.ecommerce.product;
 
-import com.alibou.ecommerce.exception.ProductPurchaseException;
+import com.franck.ecommerce.exception.ProductPurchaseException;
 import jakarta.persistence.EntityNotFoundException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;

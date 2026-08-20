@@ -1,4 +1,4 @@
-package com.alibou.ecommerce.product;
+package com.franck.ecommerce.product;
 
 import org.springframework.data.jpa.repository.JpaRepository;
 

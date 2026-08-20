@@ -1,4 +1,4 @@
-package com.alibou.ecommerce.exception;
+package com.franck.ecommerce.exception;
 
 public class ProductPurchaseException extends RuntimeException {
     public ProductPurchaseException(String s) {

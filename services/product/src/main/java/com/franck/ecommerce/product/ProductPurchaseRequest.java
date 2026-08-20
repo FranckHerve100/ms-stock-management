@@ -1,4 +1,4 @@
-package com.alibou.ecommerce.product;
+package com.franck.ecommerce.product;
 
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;

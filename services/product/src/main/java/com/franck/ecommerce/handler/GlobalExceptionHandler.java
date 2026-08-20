@@ -1,6 +1,6 @@
-package com.alibou.ecommerce.handler;
+package com.franck.ecommerce.handler;
 
-import com.alibou.ecommerce.exception.ProductPurchaseException;
+import com.franck.ecommerce.exception.ProductPurchaseException;
 import jakarta.persistence.EntityNotFoundException;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.FieldError;

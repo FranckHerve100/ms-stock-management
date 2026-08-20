@@ -1,6 +1,6 @@
-package com.alibou.ecommerce.product;
+package com.franck.ecommerce.product;
 
-import com.alibou.ecommerce.category.Category;
+import com.franck.ecommerce.category.Category;
 import org.springframework.stereotype.Service;
 
 @Service

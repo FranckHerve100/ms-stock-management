@@ -6,6 +6,22 @@ spring:
       discovery:
         locator:
           enabled: true
+      # CORS permissif pour le développement local d'un frontend web (autre origine,
+      # ex. localhost:3000). Aucune authentification n'existe actuellement dans ce
+      # backend (voir docs/API_DOCUMENTATION.md), donc allowCredentials reste à false ;
+      # à revoir si une authentification par cookie/session est ajoutée un jour.
+      globalcors:
+        cors-configurations:
+          '[/**]':
+            allowedOriginPatterns: "*"
+            allowedMethods:
+              - GET
+              - POST
+              - PUT
+              - DELETE
+              - OPTIONS
+            allowedHeaders: "*"
+            allowCredentials: false
       routes:
         - id: customer-service
           uri: lb:http://CUSTOMER-SERVICE

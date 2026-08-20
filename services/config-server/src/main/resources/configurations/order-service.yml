@@ -3,7 +3,7 @@ server:
 spring:
   datasource:
     driver-class-name: org.postgresql.Driver
-    url: jdbc:postgresql://localhost:5432/order
+    url: jdbc:postgresql://localhost:5433/order
     username: ${POSTGRES_USER:franck}
     password: ${POSTGRES_PASSWORD:franck}
   jpa:

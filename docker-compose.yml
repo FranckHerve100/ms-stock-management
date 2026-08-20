@@ -9,7 +9,7 @@ services:
     volumes:
       - postgres:/data/postgres
     ports:
-      - "5432:5432"
+      - "${POSTGRES_PORT:-5433}:5432"
     networks:
       - microservices-net
     restart: unless-stopped
@@ -60,7 +60,7 @@ services:
       - ME_CONFIG_MONGODB_SERVER=mongodb
 
   zookeeper:
-    image: confluentinc/cp-zookeeper:latest
+    image: confluentinc/cp-zookeeper:7.6.1
     container_name: zookeeper
     environment:
       ZOOKEEPER_SERVER_ID: 1
@@ -71,7 +71,7 @@ services:
     networks:
       - microservices-net
   kafka:
-    image: confluentinc/cp-kafka:latest
+    image: confluentinc/cp-kafka:7.6.1
     container_name: ms_kafka
     ports:
       - "9092:9092"

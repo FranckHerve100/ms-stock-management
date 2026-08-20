@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "ms-stock-management",
-    "description": "Collection reflétant les flows réellement exécutés et vérifiés en Phase 3 (docs/TEST_REPORT.md). Tous les appels passent par la gateway ({{gatewayUrl}}), jamais directement vers un service. Les scripts de test vérifient le COMPORTEMENT RÉEL CONFIRMÉ (y compris les bugs connus, annotés dans le nom de la requête et en commentaire), pas le comportement idéal attendu.",
+    "description": "Collection reflétant les flows exécutés et vérifiés en Phase 3, mise à jour après correction des 6 bugs + des 3 points restés ouverts (voir docs/TEST_REPORT.md). Tous les appels passent par la gateway ({{gatewayUrl}}), jamais directement vers un service. Les scripts de test vérifient le comportement CORRIGÉ et revalidé en conditions réelles. La compensation de stock (saga légère order/product) n'est pas automatisable ici (nécessite d'arrêter payment-service en cours de test) : voir la procédure manuelle documentée dans docs/TEST_REPORT.md.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -43,7 +43,7 @@
           }]
         },
         {
-          "name": "GET produit introuvable [BUG connu: 400 au lieu de 404]",
+          "name": "GET produit introuvable",
           "request": {
             "method": "GET",
             "url": "{{gatewayUrl}}/api/v1/products/999999"
@@ -51,7 +51,7 @@
           "event": [{
             "listen": "test",
             "script": { "exec": [
-              "pm.test('400 (attendu 404, comportement réel confirmé Phase 3)', () => pm.response.to.have.status(400));"
+              "pm.test('404 Not Found (corrigé le 2026-08-20, était 400)', () => pm.response.to.have.status(404));"
             ]}
           }]
         }
@@ -117,15 +117,23 @@
           ]}}]
         },
         {
-          "name": "PUT mise à jour (nominal) [BUG connu: lastname ignoré]",
+          "name": "PUT mise à jour (nominal, firstname + lastname)",
           "request": {
             "method": "PUT",
             "header": [{ "key": "Content-Type", "value": "application/json" }],
             "url": "{{gatewayUrl}}/api/v1/customers",
-            "body": { "mode": "raw", "raw": "{\n  \"id\": \"{{customerId}}\",\n  \"firstname\": \"FranckModifie\",\n  \"lastname\": \"NeDevraitPasChanger\",\n  \"email\": \"franck.tchana@example.com\"\n}" }
+            "body": { "mode": "raw", "raw": "{\n  \"id\": \"{{customerId}}\",\n  \"firstname\": \"FranckModifie\",\n  \"lastname\": \"TchanaModifie\",\n  \"email\": \"franck.tchana@example.com\"\n}" }
           },
           "event": [{ "listen": "test", "script": { "exec": [
             "pm.test('202 Accepted', () => pm.response.to.have.status(202));"
+          ]}}]
+        },
+        {
+          "name": "GET après update (lastname doit être mis à jour, corrigé le 2026-08-20)",
+          "request": { "method": "GET", "url": "{{gatewayUrl}}/api/v1/customers/{{customerId}}" },
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('200 OK', () => pm.response.to.have.status(200));",
+            "pm.test('lastname mis à jour (était ignoré avant correction)', () => pm.expect(pm.response.json().lastname).to.eql('TchanaModifie'));"
           ]}}]
         },
         {
@@ -141,10 +149,10 @@
           ]}}]
         },
         {
-          "name": "DELETE id inexistant [BUG connu: jamais 404]",
+          "name": "DELETE id inexistant [comportement volontaire: jamais 404]",
           "request": { "method": "DELETE", "url": "{{gatewayUrl}}/api/v1/customers/id-totalement-bidon" },
           "event": [{ "listen": "test", "script": { "exec": [
-            "pm.test('202 (comportement réel, pas de vérification d\\'existence)', () => pm.response.to.have.status(202));"
+            "pm.test('202 (pas de vérification d\\'existence, non considéré comme un bug)', () => pm.response.to.have.status(202));"
           ]}}]
         }
       ]
@@ -166,11 +174,11 @@
           ]}}]
         },
         {
-          "name": "GET commande par id [BUG connu: amount absent]",
+          "name": "GET commande par id (amount doit être présent, corrigé le 2026-08-20)",
           "request": { "method": "GET", "url": "{{gatewayUrl}}/api/v1/orders/{{orderId}}" },
           "event": [{ "listen": "test", "script": { "exec": [
             "pm.test('200 OK', () => pm.response.to.have.status(200));",
-            "pm.test('amount absent (bug confirmé Phase 3)', () => pm.expect(pm.response.json().amount).to.be.undefined);"
+            "pm.test('amount présent et correct (était absent avant correction)', () => pm.expect(pm.response.json().amount).to.eql(199.98));"
           ]}}]
         },
         {
@@ -198,10 +206,10 @@
       ]
     },
     {
-      "name": "4. Commande en erreur [BUG critique: 500 générique]",
+      "name": "4. Commande en erreur (codes réels relayés, corrigé le 2026-08-20)",
       "item": [
         {
-          "name": "POST commande, client introuvable -> 500 (attendu naïvement 400)",
+          "name": "POST commande, client introuvable -> 404",
           "request": {
             "method": "POST",
             "header": [{ "key": "Content-Type", "value": "application/json" }],
@@ -209,11 +217,12 @@
             "body": { "mode": "raw", "raw": "{\n  \"reference\": \"CMD-ERR-CLIENT\",\n  \"amount\": 50,\n  \"paymentMethod\": \"VISA\",\n  \"customerId\": \"id-client-bidon\",\n  \"products\": [ { \"productId\": {{productId}}, \"quantity\": 1 } ]\n}" }
           },
           "event": [{ "listen": "test", "script": { "exec": [
-            "pm.test('500 (bug confirmé Phase 3, FeignException$NotFound non gérée)', () => pm.response.to.have.status(500));"
+            "pm.test('404 (corrigé, était 500 générique)', () => pm.response.to.have.status(404));",
+            "pm.test('message métier exploitable', () => pm.expect(pm.response.text()).to.include('No customer found'));"
           ]}}]
         },
         {
-          "name": "POST commande, produit introuvable -> 500",
+          "name": "POST commande, produit introuvable -> 400",
           "request": {
             "method": "POST",
             "header": [{ "key": "Content-Type", "value": "application/json" }],
@@ -221,11 +230,12 @@
             "body": { "mode": "raw", "raw": "{\n  \"reference\": \"CMD-ERR-PRODUIT\",\n  \"amount\": 50,\n  \"paymentMethod\": \"VISA\",\n  \"customerId\": \"{{customerId}}\",\n  \"products\": [ { \"productId\": 999999, \"quantity\": 1 } ]\n}" }
           },
           "event": [{ "listen": "test", "script": { "exec": [
-            "pm.test('500 (HttpClientErrorException non gérée)', () => pm.response.to.have.status(500));"
+            "pm.test('400 (corrigé, était 500 générique)', () => pm.response.to.have.status(400));",
+            "pm.test('message métier exploitable', () => pm.expect(pm.response.text()).to.include('does not exist'));"
           ]}}]
         },
         {
-          "name": "POST commande, stock insuffisant -> 500",
+          "name": "POST commande, stock insuffisant -> 400",
           "request": {
             "method": "POST",
             "header": [{ "key": "Content-Type", "value": "application/json" }],
@@ -233,7 +243,8 @@
             "body": { "mode": "raw", "raw": "{\n  \"reference\": \"CMD-ERR-STOCK\",\n  \"amount\": 50,\n  \"paymentMethod\": \"VISA\",\n  \"customerId\": \"{{customerId}}\",\n  \"products\": [ { \"productId\": {{productId}}, \"quantity\": 5000 } ]\n}" }
           },
           "event": [{ "listen": "test", "script": { "exec": [
-            "pm.test('500 (HttpClientErrorException non gérée)', () => pm.response.to.have.status(500));"
+            "pm.test('400 (corrigé, était 500 générique)', () => pm.response.to.have.status(400));",
+            "pm.test('message métier exploitable', () => pm.expect(pm.response.text()).to.include('Insufficient stock'));"
           ]}}]
         }
       ]
@@ -242,7 +253,7 @@
       "name": "5. Paiement direct",
       "item": [
         {
-          "name": "POST paiement (nominal) [pas de logique de refus]",
+          "name": "POST paiement (nominal) [pas de logique de refus, non concerné par les corrections]",
           "request": {
             "method": "POST",
             "header": [{ "key": "Content-Type", "value": "application/json" }],
@@ -254,7 +265,7 @@
           ]}}]
         },
         {
-          "name": "POST paiement, montant négatif [BUG connu: accepté sans validation]",
+          "name": "POST paiement, montant négatif -> 400",
           "request": {
             "method": "POST",
             "header": [{ "key": "Content-Type", "value": "application/json" }],
@@ -262,11 +273,12 @@
             "body": { "mode": "raw", "raw": "{\n  \"amount\": -100,\n  \"paymentMethod\": \"PAYPAL\",\n  \"orderId\": 999,\n  \"orderReference\": \"CMD-NEGATIF-POSTMAN\",\n  \"customer\": { \"id\": \"{{customerId}}\", \"firstname\": \"Franck\", \"lastname\": \"Tchana\", \"email\": \"franck.tchana@example.com\" }\n}" }
           },
           "event": [{ "listen": "test", "script": { "exec": [
-            "pm.test('200 (aucune validation métier, comportement réel confirmé)', () => pm.response.to.have.status(200));"
+            "pm.test('400 (corrigé, était 200 accepté sans validation)', () => pm.response.to.have.status(400));",
+            "pm.test('erreur sur le champ amount', () => pm.expect(pm.response.json().errors).to.have.property('amount'));"
           ]}}]
         },
         {
-          "name": "POST paiement, email client invalide [BUG CRITIQUE: déclenche tempête de retries + doublons Mongo côté notification-service]",
+          "name": "POST paiement, email client invalide -> 400",
           "request": {
             "method": "POST",
             "header": [{ "key": "Content-Type", "value": "application/json" }],
@@ -274,7 +286,28 @@
             "body": { "mode": "raw", "raw": "{\n  \"amount\": 10,\n  \"paymentMethod\": \"PAYPAL\",\n  \"orderId\": 999,\n  \"orderReference\": \"CMD-EMAIL-INVALIDE-POSTMAN\",\n  \"customer\": { \"id\": \"{{customerId}}\", \"firstname\": \"Franck\", \"lastname\": \"Tchana\", \"email\": \"pas-un-email\" }\n}" }
           },
           "event": [{ "listen": "test", "script": { "exec": [
-            "pm.test('200 (le paiement lui-même réussit ; le bug se produit de façon asynchrone côté notification-service, voir docs/TEST_REPORT.md)', () => pm.response.to.have.status(200));"
+            "pm.test('400 (corrigé, était 200 accepté sans validation, déclenchait ensuite la tempête de retries Kafka)', () => pm.response.to.have.status(400));",
+            "pm.test('erreur sur customer.email', () => pm.expect(pm.response.json().errors).to.have.property('customer.email'));"
+          ]}}]
+        }
+      ]
+    },
+    {
+      "name": "6. CORS gateway (corrigé le 2026-08-20)",
+      "item": [
+        {
+          "name": "OPTIONS preflight depuis une origine externe",
+          "request": {
+            "method": "OPTIONS",
+            "header": [
+              { "key": "Origin", "value": "http://localhost:3000" },
+              { "key": "Access-Control-Request-Method", "value": "GET" }
+            ],
+            "url": "{{gatewayUrl}}/api/v1/products"
+          },
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('200 OK', () => pm.response.to.have.status(200));",
+            "pm.test('Access-Control-Allow-Origin présent (CORS configuré, était absent avant correction)', () => pm.expect(pm.response.headers.get('Access-Control-Allow-Origin')).to.eql('http://localhost:3000'));"
           ]}}]
         }
       ]

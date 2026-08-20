@@ -112,6 +112,26 @@ Content-Type: application/json
 
 ---
 
+## `POST /api/v1/products/restore` — Compensation d'un achat (usage interne inter-services)
+
+✅ **Ajouté le 2026-08-20**. Endpoint de compensation (saga légère) appelé par `order-service` (`ProductClient.restoreStock`) lorsqu'une commande échoue après que le stock a déjà été décrémenté par `/purchase` (voir [order.md](order.md#-compensation-de-stock-saga-légère--ajoutée-le-2026-08-20)). Réincrémente le stock des produits fournis.
+
+- **Body** : `ProductPurchaseRequest[]` (même forme que `/purchase`)
+- **Comportement** : pour chaque `{productId, quantity}`, réincrémente `availableQuantity`. **Best-effort** : un `productId` qui n'existe plus (supprimé entre-temps) est ignoré et loggué en `WARN`, sans faire échouer le reste de la compensation.
+- **Réponse `200 OK`** : corps vide
+- Pas de code d'erreur dédié — un body structurellement invalide donnerait un `400` générique Spring (désérialisation JSON)
+
+**Exemple**
+```http
+POST /api/v1/products/restore HTTP/1.1
+Content-Type: application/json
+
+[ { "productId": 1, "quantity": 3 } ]
+```
+→ `200 OK`, stock du produit 1 réincrémenté de 3.
+
+---
+
 ## Points d'attention
 
 - ~~`GET /{product-id}` renvoie **400** et non 404 pour un produit absent~~ — ✅ corrigé (voir ci-dessus).

@@ -24,6 +24,10 @@ Point d'entrée unique attendu pour un frontend. C'est le seul composant que les
 
 Il n'y a **pas de route déclarée vers `notification-service`**, ce qui est cohérent : ce service n'expose aucun endpoint REST (voir [notification.md](notification.md)).
 
+## CORS
+
+✅ **Configuré le 2026-08-20** (voir « Points d'attention » historique ci-dessous). `spring.cloud.gateway.globalcors` autorise toutes origines/méthodes/en-têtes sur `/**`, sans `allowCredentials` (cohérent avec l'absence totale d'authentification dans ce backend). Revalidé par une requête `OPTIONS` preflight réelle avec `Origin: http://localhost:3000` → `Access-Control-Allow-Origin` correctement renvoyé dans la réponse.
+
 ## Découverte automatique de routes
 
 `spring.cloud.gateway.discovery.locator.enabled: true` est activé : en plus des 5 routes ci-dessus, Spring Cloud Gateway **expose aussi automatiquement chaque service enregistré dans Eureka sous `/<NOM-SERVICE-EN-MINUSCULE>/**`** (ex. `http://localhost:8222/customer-service/api/v1/customers` fonctionnerait en plus de `http://localhost:8222/api/v1/customers`). Ce comportement est à garder en tête pour la Phase 3 : il existe potentiellement deux chemins d'accès différents pour le même endpoint.
@@ -37,8 +41,8 @@ Aucune — le repo ne contient **aucune dépendance `springdoc-openapi`** dans l
 
 La présente documentation (`docs/api/*.md`) est produite par lecture directe du code source (contrôleurs + DTOs + handlers d'exception), pas par extraction d'une spécification OpenAPI existante.
 
-## Points d'attention (constats code, à vérifier en Phase 3)
+## Points d'attention
 
-- **CORS non configuré** : aucun `CorsConfiguration`/`@CrossOrigin` trouvé dans le code de la gateway. Un frontend web appelant `http://localhost:8222` depuis un autre port (dev local typique, ex. `localhost:3000`) sera probablement bloqué par le navigateur tant qu'une politique CORS n'est pas ajoutée.
+- ~~**CORS non configuré**~~ — ✅ corrigé (voir section dédiée ci-dessus).
 - Aucune authentification/autorisation à aucun niveau (gateway ou services) : à considérer comme un point bloquant si le frontend doit gérer des comptes utilisateurs différenciés (voir décision actée en Phase 0 : documenté tel quel, hors périmètre de cette mission).
 - La double exposition (route explicite + découverte automatique) peut prêter à confusion en observabilité (deux chemins pour le même endpoint) — sans impact fonctionnel direct.

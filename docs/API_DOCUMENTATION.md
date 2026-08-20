@@ -123,14 +123,16 @@ flowchart TB
 
 ---
 
-## Points transverses — résultats Phase 3 (mis à jour après corrections)
+## Points transverses — résultats Phase 3 (tout finalisé le 2026-08-20)
 
-> Cette section a été mise à jour après exécution réelle des tests, puis après correction et revalidation des 6 bugs identifiés (voir [TEST_REPORT.md](TEST_REPORT.md) pour le détail complet).
+> Cette section a été mise à jour après exécution réelle des tests, puis après correction et revalidation des 6 bugs identifiés + des 3 points restés ouverts (voir [TEST_REPORT.md](TEST_REPORT.md) pour le détail complet).
 
-1. **Aucune authentification** — confirmé : aucun 401/403 n'existe nulle part dans le backend (non concerné par les corrections, hors périmètre).
+1. **Aucune authentification** — confirmé : aucun 401/403 n'existe nulle part dans le backend (décision actée en Phase 0 : documenté tel quel, non implémenté).
 2. **"Paiement refusé" n'existe pas** — confirmé : `payment-service` accepte toujours le paiement en tant que tel (la validation ajoutée rejette désormais les données structurellement invalides — montant négatif, email mal formé — mais il n'y a toujours aucune logique de refus métier), voir [payment.md](api/payment.md).
 3. ~~**Incohérence des codes d'erreur "ressource introuvable"**~~ — ✅ corrigé : `product-service` renvoie désormais `404` comme `customer`/`order`.
 4. ~~**`POST /api/v1/orders` renvoie `500` opaque pour les 3 cas métier gérés en aval**~~ — ✅ corrigé : `404` (client introuvable) et `400` (produit introuvable/stock insuffisant) avec messages métier relayés.
 5. ~~**🔴 Bug critique** : tempête de retries Kafka + doublons MongoDB sur échec d'email~~ — ✅ corrigé (`@EnableAsync` + catch élargi), voir [notification.md](api/notification.md).
 6. ~~**🔴 Bug** : montant (`amount`) d'une commande jamais persisté~~ — ✅ corrigé (`OrderMapper.toOrder()` complété).
-7. **CORS non configuré côté gateway** — non testé directement (nécessite un navigateur), signalé comme risque pour un frontend web sur une autre origine ; non corrigé (hors périmètre des 6 bugs).
+7. ~~**CORS non configuré côté gateway**~~ — ✅ corrigé et revalidé par une requête `OPTIONS` preflight réelle, voir [gateway.md](api/gateway.md#cors).
+8. ~~**Pas de transaction distribuée/saga** : stock jamais restauré si le paiement échouait après décrément~~ — ✅ compensation de stock (saga légère) ajoutée et revalidée (`payment-service` coupé artificiellement, stock confirmé restauré), voir [order.md](api/order.md#-compensation-de-stock-saga-légère--ajoutée-le-2026-08-20). Reste une solution best-effort, pas une saga complète.
+9. ~~**Nom Feign trompeur** `@FeignClient(name="product-service")` sur `PaymentClient`~~ — ✅ corrigé.

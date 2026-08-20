@@ -137,7 +137,7 @@ Préconditions : mêmes que Flow 3, stock produit 1 = 8 après Flow 3.
 
 ## Collection Postman
 
-Une collection Postman correspondant à l'ensemble des requêtes exécutées ci-dessus (avec les résultats réels attendus en tests automatiques) est disponible : [`docs/postman/ms-stock-management.postman_collection.json`](postman/ms-stock-management.postman_collection.json). Variable d'environnement à définir : `gatewayUrl` = `http://localhost:8222`. **Note** : les scripts de test de cette collection reflètent le comportement observé au moment de la Phase 3 initiale (avant correction) ; voir la section ci-dessous pour le comportement corrigé.
+Une collection Postman correspondant à l'ensemble des requêtes exécutées ci-dessus est disponible : [`docs/postman/ms-stock-management.postman_collection.json`](postman/ms-stock-management.postman_collection.json). Variable d'environnement à définir : `gatewayUrl` = `http://localhost:8222`. **Mise à jour du 2026-08-20** : les scripts de test reflètent désormais le comportement **corrigé** (404/400 avec messages exploitables, `amount` présent, `lastname` mis à jour, CORS) — plus l'ancien comportement bugué. Une nouvelle section CORS y a été ajoutée.
 
 ---
 
@@ -157,3 +157,22 @@ Les 6 anomalies ont été corrigées puis **revalidées sur un environnement com
 **Taux de conformité après correction** : les 33 vérifications initiales, rejouées avec les fixes en place, sont désormais **100 % conformes** au comportement attendu par un frontend (codes distincts et messages exploitables pour chaque cas d'erreur, aucune perte de données, aucune duplication).
 
 **Commits** (branche `refactor/rename-to-franck`) : un commit atomique par bug, préfixés `fix(<service>):`, chacun avec compilation vérifiée avant commit.
+
+---
+
+## Points restés ouverts après le rapport initial — également finalisés le 2026-08-20
+
+En plus des 6 bugs ci-dessus, 3 points identifiés en cours de mission (Phase 1 et section « Points transverses ») ont été traités et revalidés en conditions réelles :
+
+| # | Point | Correction | Revalidation |
+|---|---|---|---|
+| A | Nom Feign trompeur `@FeignClient(name="product-service")` sur `PaymentClient` (order-service), repéré en Phase 1 | Renommé en `"payment-service"` | Compilation + suite de tests existante, pas de test HTTP dédié possible (le `name` n'affecte pas le routage tant qu'une `url` explicite est fournie) |
+| B | CORS non configuré sur la gateway | `spring.cloud.gateway.globalcors` ajouté (toutes origines/méthodes/en-têtes, sans credentials) dans la config centralisée | Requête `OPTIONS` preflight réelle avec `Origin: http://localhost:3000` → `200 OK` avec `Access-Control-Allow-Origin: http://localhost:3000` dans la réponse ; confirmé aussi sur un `GET` classique |
+| C | Pas de transaction distribuée/saga : le stock décrémenté n'était jamais restauré si une étape après l'achat échouait | Compensation de stock (saga légère) : nouvel endpoint `POST /api/v1/products/restore` (best-effort) + `OrderService.createOrder()` compense désormais le stock sur toute erreur entre l'achat et la confirmation du paiement | `payment-service` arrêté artificiellement → commande passée sur un produit à 8 en stock → décrément à 5 confirmé → échec du paiement (500 relayé par la gateway, lui-même relayé par le `FeignException` handler) → stock revenu à 8, aucune commande orpheline en base (rollback JPA local + compensation distante). Flux nominal revérifié fonctionnel juste après (décrément normal, pas de compensation déclenchée à tort). |
+
+Détail complet : [order.md](api/order.md#-compensation-de-stock-saga-légère--ajoutée-le-2026-08-20), [product.md](api/product.md), [gateway.md](api/gateway.md#cors).
+
+**Ce qui reste volontairement non traité** (limites explicites, pas des bugs) :
+- La compensation est *best-effort*, pas une saga complète (pas d'outbox, pas d'état persisté/rejouable).
+- `ddl-auto: create` sur PostgreSQL (order/payment) : perte de données à chaque redémarrage — non demandé, nécessiterait une migration Flyway dédiée.
+- Absence d'authentification : décision actée en Phase 0 de documenter tel quel plutôt que d'implémenter.

@@ -19,7 +19,8 @@ Service central du flux d'achat : orchestre `customer-service` (Feign, synchrone
 |---|---|---|---|
 | `CustomerClient` | Feign (`@FeignClient`) | `GET {customer-url}/{customer-id}` | `application.config.customer-url = http://localhost:8222/api/v1/customers` (⚠️ pointe vers la **gateway**, pas directement vers `customer-service`) |
 | `ProductClient` | `RestTemplate` manuel | `POST {product-url}/purchase` | `application.config.product-url = http://localhost:8222/api/v1/products` (idem, via gateway) |
-| `PaymentClient` | Feign (`@FeignClient`) | `POST {payment-url}` | `application.config.payment-url = http://localhost:8222/api/v1/payments` (via gateway). ⚠️ **Bug repéré** : l'annotation est `@FeignClient(name = "product-service", url = ...)` — le `name` copié-collé est erroné (devrait être `payment-service`) ; **sans impact fonctionnel actuel** car une `url` explicite est fournie (Feign ne passe par la résolution Eureka via `name` que si `url` est absent), mais à corriger pour éviter toute confusion (logs, circuit breaker nommé par erreur, etc.) |
+| `PaymentClient` | Feign (`@FeignClient`) | `POST {payment-url}` | `application.config.payment-url = http://localhost:8222/api/v1/payments` (via gateway). ✅ **Corrigé le 2026-08-20** : l'annotation était `@FeignClient(name = "product-service", url = ...)` (copier-coller erroné), désormais `name = "payment-service"`. |
+| `ProductClient.restoreStock` | `RestTemplate` manuel | `POST {product-url}/restore` | Compensation (saga légère) ajoutée le 2026-08-20 — voir section dédiée ci-dessous. |
 
 ## Modèle de données
 
@@ -49,7 +50,7 @@ Service central du flux d'achat : orchestre `customer-service` (Feign, synchrone
 
 - **Auth** : aucune
 - **Body** : `OrderRequest` (`@Valid`)
-- **Séquence exécutée** (dans une seule `@Transactional` côté JPA, **mais qui ne couvre pas les appels HTTP/Kafka externes** — pas de compensation/saga si une étape échoue après une autre a réussi) :
+- **Séquence exécutée** (dans une seule `@Transactional` côté JPA, qui ne couvre que les écritures locales `Order`/`OrderLine` — les appels HTTP externes ne sont pas concernés par ce rollback JPA, d'où la compensation explicite ajoutée le 2026-08-20, voir plus bas) :
   1. `CustomerClient.findCustomerById(customerId)` → `customer-service` renvoie `404` pour un client absent (voir [customer.md](customer.md)), donc Feign lève une `feign.FeignException$NotFound` **avant même d'atteindre le `.orElseThrow(BusinessException)`** — ce code applicatif reste inutilisé en pratique (il ne s'exécuterait que si `customer-service` répondait `200` avec un corps vide), mais ce n'est plus un problème : ✅ voir le fix ci-dessous, la `FeignException` est désormais correctement traduite.
   2. `ProductClient.purchaseProducts(products)` → appelle `POST /api/v1/products/purchase`. En cas de `4xx`/`5xx` renvoyé par `product-service` (stock insuffisant, produit inexistant), le `RestTemplate` par défaut lève une `HttpStatusCodeException` — ✅ également relayée depuis le fix ci-dessous.
   3. Sauvegarde de la commande (PostgreSQL)
@@ -91,6 +92,18 @@ Content-Type: application/json
 **Exemple — stock insuffisant** (revalidé le 2026-08-20)
 → **`400 Bad Request`** : `"Insufficient stock quantity for product with ID:: <id>"`
 
+## ✅ Compensation de stock (saga légère) — ajoutée le 2026-08-20
+
+Le stock décrémenté par `product-service` lors de l'étape 2 (`purchaseProducts`) est **hors de la transaction JPA locale** d'`order-service` : un rollback Spring ne l'annule pas. Avant le 2026-08-20, toute erreur survenant **après** ce décrément (paiement refusé, erreur de sauvegarde de la commande) laissait le stock définitivement décrémenté sans qu'aucune commande valide n'existe en contrepartie.
+
+**Correctif** : les étapes 3 à 5 (sauvegarde de la commande, des lignes, et l'appel au paiement) sont désormais entourées d'un `try/catch` dans `OrderService.createOrder()`. Sur toute `RuntimeException` dans ce bloc, `ProductClient.restoreStock(...)` est appelé — il déclenche `POST /api/v1/products/restore` côté `product-service`, qui réincrémente le stock des produits concernés (best-effort : un produit supprimé entre-temps est ignoré et loggué en `WARN`, sans faire échouer la compensation) — puis l'exception d'origine est relancée telle quelle (le code/message renvoyé à l'appelant n'est pas affecté par la compensation).
+
+Au-delà de l'étape 5 (paiement confirmé avec succès), la compensation ne s'applique plus : la publication Kafka (étape 6, fire-and-forget) n'a aucune raison métier de déclencher un remboursement de stock si elle échouait exceptionnellement.
+
+**Limites** : ce n'est pas une saga complète — pas d'outbox pattern, pas d'état de saga persisté et rejouable, compensation best-effort (si l'appel `/restore` lui-même échoue, l'incident est seulement loggué en `ERROR`, à surveiller manuellement). Suffisant pour le scénario concret documenté et testé (paiement échoue après décrément de stock), pas conçu pour une résilience totale face à des pannes en cascade.
+
+**Revalidé le 2026-08-20** : `payment-service` arrêté artificiellement, commande passée avec un produit en stock (`8`) → décrément immédiat à `5` → échec du paiement → stock restauré à `8` (confirmé par lecture directe de l'API après coup), aucune commande orpheline en base (le rollback JPA a bien annulé l'insertion `Order`/`OrderLine`).
+
 ---
 
 ## `GET /api/v1/orders` — Lister toutes les commandes
@@ -116,9 +129,9 @@ Content-Type: application/json
 
 ## Points d'attention
 
-- ~~`amount` n'est jamais persisté sur la commande~~ — ✅ corrigé (voir ci-dessus).
-- ~~Tout échec en aval (client/produit/stock) remonte en `500` générique~~ — ✅ corrigé (voir ci-dessus).
-- **Pas de transaction distribuée / saga** : si le paiement (étape 5) échoue après que le stock a été décrémenté (étape 2) et la commande sauvegardée (étape 3), rien ne compense la décrémentation de stock côté `product-service`. Non corrigé (hors périmètre des 6 bugs, nécessiterait un pattern saga/compensation plus large).
-- `@FeignClient(name = "product-service")` sur `PaymentClient` — nom trompeur, sans impact fonctionnel actuel (url explicite).
-- `ddl-auto: create` sur le schéma PostgreSQL : toute donnée est perdue à chaque redémarrage du service — à changer en `validate`/`update` + migration Flyway avant tout usage non-jetable.
+- ~~`amount` n'est jamais persisté sur la commande~~ — ✅ corrigé.
+- ~~Tout échec en aval (client/produit/stock) remonte en `500` générique~~ — ✅ corrigé.
+- ~~Pas de transaction distribuée / saga~~ — ✅ compensation de stock ajoutée (voir section dédiée ci-dessus) ; reste une saga *légère*, pas une solution générique (voir « Limites » ci-dessus).
+- ~~`@FeignClient(name = "product-service")` sur `PaymentClient`~~ — ✅ corrigé.
+- `ddl-auto: create` sur le schéma PostgreSQL : toute donnée est perdue à chaque redémarrage du service — à changer en `validate`/`update` + migration Flyway avant tout usage non-jetable. Non corrigé (hors périmètre demandé).
 - Les clients Feign/RestTemplate pointent vers `localhost:8222` (la gateway) : en environnement conteneurisé (pas de Dockerfile fourni actuellement), ces URLs devront être adaptées ou basculées vers la résolution Eureka par nom logique.

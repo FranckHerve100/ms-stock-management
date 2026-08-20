@@ -1,6 +1,6 @@
-package com.alibou.ecommerce.handler;
+package com.franck.ecommerce.handler;
 
-import com.alibou.ecommerce.exception.CustomerNotFoundException;
+import com.franck.ecommerce.exception.CustomerNotFoundException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.FieldError;

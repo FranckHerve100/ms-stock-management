@@ -1,4 +1,4 @@
-package com.alibou.ecommerce.customer;
+package com.franck.ecommerce.customer;
 
 
 import lombok.AllArgsConstructor;

@@ -1,6 +1,6 @@
-package com.alibou.ecommerce.customer;
+package com.franck.ecommerce.customer;
 
-import com.alibou.ecommerce.exception.CustomerNotFoundException;
+import com.franck.ecommerce.exception.CustomerNotFoundException;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang.StringUtils;
 import org.springframework.stereotype.Service;

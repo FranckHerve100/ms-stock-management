@@ -3,8 +3,8 @@ server:
 spring:
   data:
     mongodb:
-      username: alibou
-      password: alibou
+      username: ${MONGO_INITDB_ROOT_USERNAME:franck}
+      password: ${MONGO_INITDB_ROOT_PASSWORD:franck}
       host: localhost
       port: 27017
       database: customer

@@ -3,8 +3,8 @@ server:
 spring:
   data:
     mongodb:
-      username: alibou
-      password: alibou
+      username: ${MONGO_INITDB_ROOT_USERNAME:franck}
+      password: ${MONGO_INITDB_ROOT_PASSWORD:franck}
       host: localhost
       port: 27017
       database: notification
@@ -18,12 +18,12 @@ spring:
       value-deserializer: org.springframework.kafka.support.serializer.JsonDeserializer
       properties:
         spring.json.trusted.packages: '*'
-        spring.json.type.mapping: orderConfirmation:com.alibou.ecommerce.kafka.order.OrderConfirmation,paymentConfirmation:com.alibou.ecommerce.kafka.payment.PaymentConfirmation
+        spring.json.type.mapping: orderConfirmation:com.franck.ecommerce.kafka.order.OrderConfirmation,paymentConfirmation:com.franck.ecommerce.kafka.payment.PaymentConfirmation
   mail:
     host: localhost
     port: 1025
-    username: alibou
-    password: alibou
+    username: ${SMTP_USERNAME:franck}
+    password: ${SMTP_PASSWORD:franck}
     properties:
       mail:
         smtp:

@@ -2,6 +2,7 @@ package com.franck.ecommerce.product;
 
 import com.franck.ecommerce.exception.BusinessException;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpEntity;
@@ -18,6 +19,7 @@ import static org.springframework.http.MediaType.APPLICATION_JSON_VALUE;
 
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class ProductClient {
 
     @Value("${application.config.product-url}")
@@ -42,6 +44,24 @@ public class ProductClient {
             throw new BusinessException("An error occurred while processing the products purchase: " + responseEntity.getStatusCode());
         }
         return  responseEntity.getBody();
+    }
+
+    /**
+     * Compensation (saga légère) : réincrémente le stock précédemment décrémenté par
+     * {@link #purchaseProducts}, lorsqu'une étape ultérieure de la création de commande
+     * échoue (client, paiement, sauvegarde...). Best-effort : un échec de la compensation
+     * elle-même est loggué en ERROR (intervention manuelle potentiellement nécessaire) mais
+     * ne masque jamais l'exception d'origine qui a déclenché la compensation.
+     */
+    public void restoreStock(List<PurchaseRequest> requestBody) {
+        try {
+            HttpHeaders headers = new HttpHeaders();
+            headers.set(CONTENT_TYPE, APPLICATION_JSON_VALUE);
+            HttpEntity<List<PurchaseRequest>> requestEntity = new HttpEntity<>(requestBody, headers);
+            restTemplate.exchange(productUrl + "/restore", POST, requestEntity, Void.class);
+        } catch (Exception e) {
+            log.error("Failed to compensate (restore) stock for products {} -- manual intervention may be required", requestBody, e);
+        }
     }
 
 }

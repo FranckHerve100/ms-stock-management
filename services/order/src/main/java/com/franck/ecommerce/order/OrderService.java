@@ -37,27 +37,39 @@ public class OrderService {
 
         var purchasedProducts = productClient.purchaseProducts(request.products());
 
-        var order = this.repository.save(mapper.toOrder(request));
+        // À partir d'ici, le stock a déjà été décrémenté côté product-service (appel
+        // synchrone ci-dessus, hors de la transaction JPA locale ci-dessous : un rollback
+        // Spring ne l'annule pas). Toute erreur avant confirmation du paiement doit donc
+        // compenser explicitement ce décrément pour ne pas "perdre" de stock disponible.
+        Order order;
+        try {
+            order = this.repository.save(mapper.toOrder(request));
 
-        for (PurchaseRequest purchaseRequest : request.products()) {
-            orderLineService.saveOrderLine(
-                    new OrderLineRequest(
-                            null,
-                            order.getId(),
-                            purchaseRequest.productId(),
-                            purchaseRequest.quantity()
-                    )
+            for (PurchaseRequest purchaseRequest : request.products()) {
+                orderLineService.saveOrderLine(
+                        new OrderLineRequest(
+                                null,
+                                order.getId(),
+                                purchaseRequest.productId(),
+                                purchaseRequest.quantity()
+                        )
+                );
+            }
+            var paymentRequest = new PaymentRequest(
+                    request.amount(),
+                    request.paymentMethod(),
+                    order.getId(),
+                    order.getReference(),
+                    customer
             );
+            paymentClient.requestOrderPayment(paymentRequest);
+        } catch (RuntimeException e) {
+            productClient.restoreStock(request.products());
+            throw e;
         }
-        var paymentRequest = new PaymentRequest(
-                request.amount(),
-                request.paymentMethod(),
-                order.getId(),
-                order.getReference(),
-                customer
-        );
-        paymentClient.requestOrderPayment(paymentRequest);
 
+        // Le paiement a réussi : la compensation ne s'applique plus au-delà de ce point,
+        // même si la publication Kafka (fire-and-forget) échouait exceptionnellement.
         orderProducer.sendOrderConfirmation(
                 new OrderConfirmation(
                         request.reference(),

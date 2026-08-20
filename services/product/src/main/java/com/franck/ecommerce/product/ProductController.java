@@ -33,6 +33,18 @@ public class ProductController {
         return ResponseEntity.ok(service.purchaseProducts(request));
     }
 
+    /**
+     * Compensation (saga légère) d'un achat : réincrémente le stock. Appelé par
+     * order-service lorsqu'une commande échoue après que le stock a déjà été décrémenté.
+     */
+    @PostMapping("/restore")
+    public ResponseEntity<Void> restoreProducts(
+            @RequestBody List<ProductPurchaseRequest> request
+    ) {
+        service.restoreProducts(request);
+        return ResponseEntity.ok().build();
+    }
+
     @GetMapping("/{product-id}")
     public ResponseEntity<ProductResponse> findById(
             @PathVariable("product-id") Integer productId

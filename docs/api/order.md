@@ -38,7 +38,7 @@ Service central du flux d'achat : orchestre `customer-service` (Feign, synchrone
 ### `OrderResponse`
 `{ id, reference, amount, paymentMethod, customerId }` — **ne contient pas la liste des lignes de commande** (voir `/api/v1/order-lines/order/{order-id}` pour ça)
 
-⚠️ **Bug confirmé en Phase 3** : `amount` n'apparaît **jamais** dans la réponse réelle, y compris juste après une création réussie. `OrderMapper.toOrder()` ne mappe pas `request.amount()` vers l'entité `Order` (le champ `totalAmount` n'est jamais renseigné à la sauvegarde) — le montant saisi par le client est donc silencieusement perdu en base, alors même qu'il est validé `@Positive` côté requête et correctement transmis à `payment-service` (le paiement, lui, a bien le bon montant — la perte est isolée à la persistance de l'entité `Order`).
+✅ **Corrigé le 2026-08-20** (bug #2, critique, du [rapport de tests](../TEST_REPORT.md#corrections-apportées-et-revalidées)) : `amount` n'apparaissait auparavant **jamais** dans la réponse réelle, y compris juste après une création réussie — `OrderMapper.toOrder()` ne mappait pas `request.amount()` vers l'entité `Order` (le champ `totalAmount` n'était jamais renseigné à la sauvegarde). Revalidé : `GET /api/v1/orders/{id}` renvoie désormais le montant attendu.
 
 ### `OrderLineResponse`
 `{ id, quantity }` — ne contient ni `productId` ni `orderId` (DTO minimal)
@@ -50,20 +50,17 @@ Service central du flux d'achat : orchestre `customer-service` (Feign, synchrone
 - **Auth** : aucune
 - **Body** : `OrderRequest` (`@Valid`)
 - **Séquence exécutée** (dans une seule `@Transactional` côté JPA, **mais qui ne couvre pas les appels HTTP/Kafka externes** — pas de compensation/saga si une étape échoue après une autre a réussi) :
-  1. `CustomerClient.findCustomerById(customerId)` → **⚠️ vérifié en Phase 3, comportement différent de ce que suggère la lecture statique du code** : `customer-service` renvoie déjà un `404` HTTP pour un client absent (voir [customer.md](customer.md)), donc Feign lève une `feign.FeignException$NotFound` **avant même d'atteindre le `.orElseThrow(BusinessException)`** — ce code est en réalité **mort** (il ne s'exécuterait que si `customer-service` répondait `200` avec un corps vide, ce qui n'arrive jamais). La `FeignException$NotFound` n'est pas interceptée par le `GlobalExceptionHandler` d'`order-service` → **500 Internal Server Error** générique (`{"status":500,"error":"Internal Server Error","path":"/api/v1/orders"}`), confirmé en test réel (Phase 3).
-  2. `ProductClient.purchaseProducts(products)` → appelle `POST /api/v1/products/purchase`. En cas de `4xx` renvoyé par `product-service` (stock insuffisant, produit inexistant), le `RestTemplate` par défaut lève une `HttpClientErrorException` **non interceptée par le `GlobalExceptionHandler` d'`order-service`** → se traduit par un **500 Internal Server Error** générique côté client, sans corps exploitable (**confirmé en Phase 3** — voir [../TEST_REPORT.md](../TEST_REPORT.md))
+  1. `CustomerClient.findCustomerById(customerId)` → `customer-service` renvoie `404` pour un client absent (voir [customer.md](customer.md)), donc Feign lève une `feign.FeignException$NotFound` **avant même d'atteindre le `.orElseThrow(BusinessException)`** — ce code applicatif reste inutilisé en pratique (il ne s'exécuterait que si `customer-service` répondait `200` avec un corps vide), mais ce n'est plus un problème : ✅ voir le fix ci-dessous, la `FeignException` est désormais correctement traduite.
+  2. `ProductClient.purchaseProducts(products)` → appelle `POST /api/v1/products/purchase`. En cas de `4xx`/`5xx` renvoyé par `product-service` (stock insuffisant, produit inexistant), le `RestTemplate` par défaut lève une `HttpStatusCodeException` — ✅ également relayée depuis le fix ci-dessous.
   3. Sauvegarde de la commande (PostgreSQL)
   4. Sauvegarde d'une `OrderLine` par produit acheté
   5. `PaymentClient.requestOrderPayment(...)` → `POST /api/v1/payments` (voir [payment.md](payment.md)) — le paiement est **toujours accepté** (pas de logique de refus, voir doc payment)
   6. Publication asynchrone d'un message `OrderConfirmation` sur le topic Kafka `order-topic` (consommé par `notification-service`)
 - **Réponse `200 OK`** : `Integer` — l'`id` de la commande créée
-- **Réponse `400 Bad Request`** : `ErrorResponse` (validation Bean Validation sur le body uniquement, ex. `paymentMethod` manquant)
-- **Réponse `500 Internal Server Error`** (**confirmé en Phase 3, pas seulement théorique**) : dans **tous** les cas suivants, sans distinction possible pour l'appelant (même corps générique, aucun message métier exploitable) :
-  - client inexistant (`customerId` invalide)
-  - produit inexistant (`productId` invalide)
-  - stock insuffisant
-  
-  C'est le point le plus important à corriger avant de brancher un frontend : aucun de ces 3 cas métier pourtant bien gérés par `customer-service`/`product-service` n'est actuellement exploitable par le client de l'API (pas de code ni de message distinctif).
+- **Réponse `400 Bad Request`** : `ErrorResponse` (validation Bean Validation sur le body) **ou** texte brut relayé de `product-service` (produit inexistant, stock insuffisant)
+- **Réponse `404 Not Found`** : texte brut relayé de `customer-service` si `customerId` inexistant
+
+  ✅ **Corrigé le 2026-08-20** (bug #3, majeur, du [rapport de tests](../TEST_REPORT.md#corrections-apportées-et-revalidées)) : ces 3 cas remontaient auparavant **tous** en `500 Internal Server Error` générique, sans distinction possible pour l'appelant (même corps, aucun message exploitable). Le `GlobalExceptionHandler` intercepte désormais `FeignException` et `HttpStatusCodeException` et relaie le vrai statut + le vrai message métier du service en amont.
 
 **Exemple — cas nominal**
 ```http
@@ -82,14 +79,17 @@ Content-Type: application/json
 14
 ```
 
-**Exemple — client inexistant** (testé en Phase 3)
+**Exemple — client inexistant** (revalidé le 2026-08-20)
 ```json
 // customerId: "id-client-bidon"
 ```
-→ **`500 Internal Server Error`** : `{"timestamp":"...","status":500,"error":"Internal Server Error","path":"/api/v1/orders"}` (le message `"Cannot create order:: No customer exists with the provided ID"` de `BusinessException` n'est **jamais retourné à l'appelant** — code mort, voir ci-dessus)
+→ **`404 Not Found`** : `"No customer found with the provided ID: id-client-bidon"`
 
-**Exemple — stock insuffisant** (testé en Phase 3)
-→ **`500 Internal Server Error`**, même corps générique que ci-dessus (confirmé, écart avéré avec le comportement 400 documenté côté `product-service`)
+**Exemple — produit inexistant** (revalidé le 2026-08-20)
+→ **`400 Bad Request`** : `"One or more products does not exist"`
+
+**Exemple — stock insuffisant** (revalidé le 2026-08-20)
+→ **`400 Bad Request`** : `"Insufficient stock quantity for product with ID:: <id>"`
 
 ---
 
@@ -114,11 +114,11 @@ Content-Type: application/json
 
 ---
 
-## Points d'attention (constats confirmés en Phase 3)
+## Points d'attention
 
-- **`amount` n'est jamais persisté** sur la commande (`OrderMapper.toOrder()` incomplet) — bug confirmé en conditions réelles, impact direct sur tout affichage d'historique de commandes côté frontend.
-- **Tout échec en aval (client/produit/stock) remonte en `500` générique**, sans distinction possible pour l'appelant — confirmé en conditions réelles pour les 3 cas testés.
-- **Pas de transaction distribuée / saga** : si le paiement (étape 5) échoue après que le stock a été décrémenté (étape 2) et la commande sauvegardée (étape 3), rien ne compense la décrémentation de stock côté `product-service`.
+- ~~`amount` n'est jamais persisté sur la commande~~ — ✅ corrigé (voir ci-dessus).
+- ~~Tout échec en aval (client/produit/stock) remonte en `500` générique~~ — ✅ corrigé (voir ci-dessus).
+- **Pas de transaction distribuée / saga** : si le paiement (étape 5) échoue après que le stock a été décrémenté (étape 2) et la commande sauvegardée (étape 3), rien ne compense la décrémentation de stock côté `product-service`. Non corrigé (hors périmètre des 6 bugs, nécessiterait un pattern saga/compensation plus large).
 - `@FeignClient(name = "product-service")` sur `PaymentClient` — nom trompeur, sans impact fonctionnel actuel (url explicite).
 - `ddl-auto: create` sur le schéma PostgreSQL : toute donnée est perdue à chaque redémarrage du service — à changer en `validate`/`update` + migration Flyway avant tout usage non-jetable.
 - Les clients Feign/RestTemplate pointent vers `localhost:8222` (la gateway) : en environnement conteneurisé (pas de Dockerfile fourni actuellement), ces URLs devront être adaptées ou basculées vers la résolution Eureka par nom logique.

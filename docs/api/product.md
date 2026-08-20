@@ -76,7 +76,7 @@ Content-Type: application/json
 
 - **Path param** : `product-id` (`Integer`)
 - **Réponse `200 OK`** : `ProductResponse`
-- **Réponse `400 Bad Request`** (⚠️ pas `404`) : texte brut `"Product not found with ID:: <id>"` — le service lève une `EntityNotFoundException` (JPA), mais le `GlobalExceptionHandler` de `product-service` la mappe explicitement sur **400** au lieu de 404 (incohérence avec `order-service`/`customer-service`, qui renvoient 404 pour le même type de cas — à corriger si un frontend distingue "ressource absente" de "requête invalide")
+- **Réponse `404 Not Found`** : texte brut `"Product not found with ID:: <id>"`. ✅ **Corrigé le 2026-08-20** (bug #4 du [rapport de tests](../TEST_REPORT.md#corrections-apportées-et-revalidées)) : le `GlobalExceptionHandler` mappait auparavant `EntityNotFoundException` sur `400`, incohérent avec `order-service`/`customer-service` — désormais aligné sur `404`.
 
 ---
 
@@ -112,9 +112,9 @@ Content-Type: application/json
 
 ---
 
-## Points d'attention (constats code, à vérifier en Phase 3)
+## Points d'attention
 
-- `GET /{product-id}` renvoie **400** et non 404 pour un produit absent — incohérent avec les autres services.
+- ~~`GET /{product-id}` renvoie **400** et non 404 pour un produit absent~~ — ✅ corrigé (voir ci-dessus).
 - `POST /purchase` n'a pas de validation Bean Validation active (`@Valid` manquant sur le contrôleur) — une quantité négative ou un `productId` nul peuvent atteindre la couche service.
 - `POST /products` ne vérifie pas que `categoryId` existe avant insertion → erreur SQL brute possible (500 non géré) au lieu d'un 400 propre.
 - Pas d'endpoint `PUT`/`DELETE` sur les produits, ni de gestion des catégories (`Category`) exposée via API — uniquement peuplées par les migrations Flyway.

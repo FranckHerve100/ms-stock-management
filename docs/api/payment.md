@@ -21,11 +21,11 @@ Enregistre un paiement et publie un événement Kafka (`payment-topic`) consomm�
 | Champ | Type | Contrainte |
 |---|---|---|
 | `id` | `Integer` | ignoré (généré) |
-| `amount` | `BigDecimal` | aucune (`@Valid` sur le contrôleur, mais **aucune annotation Bean Validation sur le champ** — un montant négatif ou nul passe) |
-| `paymentMethod` | `PaymentMethod` (enum : `PAYPAL`, `CREDIT_CARD`, `VISA`, `MASTER_CARD`, `BITCOIN`) | aucune (peut être `null`, provoquera une erreur d'insertion si la colonne est `NOT NULL`, sinon acceptée) |
-| `orderId` | `Integer` | aucune contrainte, aucune vérification que la commande existe réellement |
+| `amount` | `BigDecimal` | `@NotNull @Positive` — ✅ **corrigé le 2026-08-20** (bug #6 du [rapport de tests](../TEST_REPORT.md#corrections-apportées-et-revalidées)), un montant négatif ou nul est désormais rejeté en `400` |
+| `paymentMethod` | `PaymentMethod` (enum : `PAYPAL`, `CREDIT_CARD`, `VISA`, `MASTER_CARD`, `BITCOIN`) | `@NotNull` (idem, corrigé) |
+| `orderId` | `Integer` | aucune contrainte, aucune vérification que la commande existe réellement (non concerné par le fix) |
 | `orderReference` | `String` | aucune |
-| `customer` | `Customer` (`{id, firstname, lastname, email}`) | ⚠️ le record `Customer` porte des contraintes `@NotNull`/`@Email`, mais le champ `customer` de `PaymentRequest` **n'a pas l'annotation `@Valid`** → ces contraintes ne sont **jamais évaluées** (cascade de validation non déclenchée). Un email invalide ou un nom manquant dans `customer` est accepté silencieusement. |
+| `customer` | `Customer` (`{id, firstname, lastname, email}`) | `@NotNull @Valid` — ✅ corrigé : les contraintes `@NotNull`/`@Email` du record `Customer` étaient déclarées mais jamais évaluées faute de cascade (`@Valid` manquant sur ce champ) ; elles sont désormais bien déclenchées (ex. email invalide → `400 {"errors":{"customer.email":"..."}}`) |
 
 ---
 
@@ -37,7 +37,7 @@ Enregistre un paiement et publie un événement Kafka (`payment-topic`) consomm�
   1. Sauvegarde l'entité `Payment` en PostgreSQL
   2. Publie un message `PaymentNotificationRequest` sur le topic Kafka `payment-topic` (fire-and-forget, aucun impact sur la réponse HTTP même si Kafka est indisponible au moment de l'appel — `KafkaTemplate.send` est asynchrone)
 - **Réponse `200 OK`** : `Integer` — l'`id` du paiement créé
-- **Réponse `400 Bad Request`** : `ErrorResponse` — uniquement si le body JSON est structurellement invalide (champ de type incorrect) ; **pas** de 400 pour un montant négatif, un email invalide dans `customer`, ou un `orderId` inexistant
+- **Réponse `400 Bad Request`** : `ErrorResponse` (`{errors: {champ: message}}`) si le body est structurellement invalide, ou si `amount`/`paymentMethod`/`customer` (et les champs de `customer`) ne respectent pas leurs contraintes — voir modèle de données ci-dessus (validé le 2026-08-20)
 
 **Exemple**
 ```http
@@ -58,8 +58,8 @@ Content-Type: application/json
 
 ---
 
-## Points d'attention (constats code, à vérifier en Phase 3)
+## Points d'attention
 
-- **Aucun cas "paiement refusé" implémentable** : le flow métier attendu par un frontend (paiement refusé/carte invalide) n'existe pas côté backend actuellement — c'est un endpoint qui accepte tout et retourne toujours 200.
-- Validation quasi absente sur `PaymentRequest` (montant, méthode de paiement, cohérence `orderId`, email client) — le contrôle est en réalité fait en amont côté `order-service` (Bean Validation sur `OrderRequest`) mais rien n'empêche un appel direct à `payment-service` avec des données incohérentes.
-- Pas d'endpoint `GET` pour consulter un paiement ou l'historique des paiements d'une commande.
+- **Aucun cas "paiement refusé" implémentable** : le flow métier attendu par un frontend (paiement refusé/carte invalide) n'existe pas côté backend actuellement — c'est un endpoint qui, pour toute requête syntaxiquement/structurellement valide, retourne toujours 200 (non concerné par les 6 bugs corrigés, comportement volontairement laissé tel quel).
+- ~~Validation quasi absente sur `PaymentRequest`~~ — ✅ corrigé (voir ci-dessus). `orderId`/`orderReference` restent non contraints (non signalé comme bug).
+- Pas d'endpoint `GET` pour consulter un paiement ou l'historique des paiements d'une commande (endpoint manquant identifié, voir [TEST_REPORT.md](../TEST_REPORT.md)).

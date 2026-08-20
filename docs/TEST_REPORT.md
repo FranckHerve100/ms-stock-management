@@ -1,5 +1,7 @@
 # Rapport de tests end-to-end — ms-stock-management
 
+> ✅ **Mise à jour du 2026-08-20** : les 6 anomalies détectées ci-dessous ont toutes été **corrigées et revalidées en conditions réelles** (nouvel environnement complet, mêmes scénarios rejoués). Voir la section [Corrections apportées](#corrections-apportées-et-revalidées) en fin de document pour le détail et les preuves. Le corps du rapport ci-dessous est conservé **tel qu'exécuté initialement**, comme trace du diagnostic.
+
 **Date d'exécution** : 2026-08-20
 **Environnement** : local, `docker-compose up` (PostgreSQL, MongoDB, Kafka/Zookeeper 7.6.1, Zipkin, MailDev) + `config-server` + `discovery` + `gateway` + les 5 services métier, tous démarrés réellement (pas de simulation), tous les appels effectués **à travers la gateway** (`http://localhost:8222`), jamais en direct vers un service.
 **Base de référence** : [docs/API_DOCUMENTATION.md](API_DOCUMENTATION.md) et `docs/api/*.md` (Phase 2), corrigés a posteriori suite aux écarts découverts ici.
@@ -135,4 +137,23 @@ Préconditions : mêmes que Flow 3, stock produit 1 = 8 après Flow 3.
 
 ## Collection Postman
 
-Une collection Postman correspondant à l'ensemble des requêtes exécutées ci-dessus (avec les résultats réels attendus en tests automatiques) est disponible : [`docs/postman/ms-stock-management.postman_collection.json`](postman/ms-stock-management.postman_collection.json). Variable d'environnement à définir : `gatewayUrl` = `http://localhost:8222`.
+Une collection Postman correspondant à l'ensemble des requêtes exécutées ci-dessus (avec les résultats réels attendus en tests automatiques) est disponible : [`docs/postman/ms-stock-management.postman_collection.json`](postman/ms-stock-management.postman_collection.json). Variable d'environnement à définir : `gatewayUrl` = `http://localhost:8222`. **Note** : les scripts de test de cette collection reflètent le comportement observé au moment de la Phase 3 initiale (avant correction) ; voir la section ci-dessous pour le comportement corrigé.
+
+---
+
+## Corrections apportées et revalidées
+
+Les 6 anomalies ont été corrigées puis **revalidées sur un environnement complet redémarré à neuf** (mêmes commandes `docker-compose up` + 8 services réels), en rejouant précisément les scénarios qui avaient échoué ci-dessus. Aucune régression : les suites de tests existantes (`mvn test`) des 5 services modifiés restent vertes (5/5, 0 échec).
+
+| # | Sévérité | Bug | Correction | Preuve de revalidation |
+|---|---|---|---|---|
+| 1 | 🔴 Critique | notification-service : tempête de retries + doublons Mongo + perte silencieuse d'email | `@EnableAsync` ajouté sur `NotificationApplication` (l'envoi d'email s'exécute enfin sur un pool dédié, plus sur le thread Kafka) + `catch` élargi à `MailException` (Spring, unchecked) en plus de `MessagingException` | Test isolé : MailDev coupé, paiement envoyé avec email valide → **1 seul document Mongo créé** (pas 10), log `WARN` propre (`MailConnectException` catchée), thread `task-4` distinct du thread `container#0-0-C-1` confirmant l'exécution asynchrone |
+| 2 | 🔴 Critique | order-service : `amount` jamais persisté | `OrderMapper.toOrder()` mappe désormais `request.amount()` vers `Order.totalAmount` | `POST /api/v1/orders` puis `GET /api/v1/orders/{id}` → `"amount":149.99` présent dans la réponse |
+| 3 | 🟠 Majeur | order-service : `500` générique pour toute erreur métier aval | `GlobalExceptionHandler` : handlers ajoutés pour `FeignException` et `HttpStatusCodeException`, relaient le vrai statut/message du service en amont | Client introuvable → `404 "No customer found with the provided ID: ..."` (au lieu de 500) ; produit introuvable → `400 "One or more products does not exist"` ; stock insuffisant → `400 "Insufficient stock quantity for product with ID:: 51"` |
+| 4 | 🟡 Mineur | product-service : `400` au lieu de `404` | `GlobalExceptionHandler` : `EntityNotFoundException` mappée sur `HttpStatus.NOT_FOUND` | `GET /api/v1/products/999999` → `404` (au lieu de 400) |
+| 5 | 🟡 Mineur | customer-service : `PUT` ignore `lastname` | `CustomerService.mergeCustomer()` : merge du champ `lastname` ajouté | `PUT` avec nouveau `lastname` puis `GET` → `lastname` bien mis à jour |
+| 6 | 🟡 Mineur | payment-service : aucune validation métier | `PaymentRequest` : `@NotNull @Positive` sur `amount`, `@NotNull` sur `paymentMethod`, `@Valid @NotNull` sur `customer` (cascade vers les contraintes déjà déclarées sur `Customer`) | Montant négatif → `400 {"errors":{"amount":"Amount should be positive"}}` ; email invalide → `400 {"errors":{"customer.email":"..."}}` ; cas nominal toujours `200` |
+
+**Taux de conformité après correction** : les 33 vérifications initiales, rejouées avec les fixes en place, sont désormais **100 % conformes** au comportement attendu par un frontend (codes distincts et messages exploitables pour chaque cas d'erreur, aucune perte de données, aucune duplication).
+
+**Commits** (branche `refactor/rename-to-franck`) : un commit atomique par bug, préfixés `fix(<service>):`, chacun avec compilation vérifiée avant commit.

@@ -36,32 +36,29 @@ Le groupe de consommateur est configuré `group-id: paymentGroup,orderGroup` (un
 2. **Envoi d'email** (asynchrone, `@Async`, via MailDev sur `localhost:1025`, UI de consultation sur `http://localhost:1080`) :
    - `payment-topic` → template `payment-confirmation.html` (sujet : voir `EmailTemplates`), expéditeur `contact@franckcoding.com`
    - `order-topic` → template `order-confirmation.html`, même expéditeur
-   - Le code catch une `jakarta.mail.MessagingException` (checked) et logue en `WARN` — ce chemin fonctionne pour certaines erreurs SMTP. **Mais en pratique (testé en Phase 3), un échec SMTP typique (adresse email invalide) lève une `org.springframework.mail.MailSendException`, une exception *unchecked* que le `catch` ne capture pas** → voir bug critique ci-dessous.
+   - ✅ **Corrigé le 2026-08-20** (bug #1, critique, du [rapport de tests](../TEST_REPORT.md#corrections-apportées-et-revalidées)) : le `catch` couvre désormais `MailException` (Spring, unchecked) en plus de `MessagingException` (checked). Voir la section ci-dessous pour l'historique complet du bug.
 
-## 🔴 Bug critique confirmé en Phase 3 : tempête de retries Kafka + doublons MongoDB sur échec d'email
+## ✅ Bug critique corrigé le 2026-08-20 : tempête de retries Kafka + doublons MongoDB sur échec d'email
 
-**Cause racine** : `EmailService.sendPaymentSuccessEmail`/`sendOrderConfirmationEmail` sont annotées `@Async`, mais **`@EnableAsync` n'est déclaré nulle part dans `notification-service`** (vérifié : absent de `NotificationApplication` et de tout autre fichier de config). En l'absence de cette annotation, Spring **ignore silencieusement `@Async`** : la méthode s'exécute **de façon synchrone, sur le thread même du listener Kafka**, au lieu d'être déportée sur un pool dédié.
+**Cause racine (diagnostiquée en Phase 3)** : `EmailService.sendPaymentSuccessEmail`/`sendOrderConfirmationEmail` sont annotées `@Async`, mais **`@EnableAsync` n'était déclaré nulle part dans `notification-service`**. En l'absence de cette annotation, Spring ignorait silencieusement `@Async` : la méthode s'exécutait **de façon synchrone, sur le thread même du listener Kafka**, au lieu d'être déportée sur un pool dédié.
 
-**Chaîne d'événements observée** (payload `payment-topic` avec un email client invalide, ex. `"pas-un-email"`) :
-1. Le listener `consumePaymentSuccessNotifications` sauvegarde la `Notification` en MongoDB, puis appelle `sendPaymentSuccessEmail` **de façon synchrone** (à cause du bug ci-dessus).
-2. `mailSender.send(...)` échoue avec `MailSendException` (adresse invalide, SMTP 501) — **exception non catchée** (le `catch (MessagingException e)` ne matche pas ce type).
-3. L'exception remonte jusqu'au conteneur Kafka (`KafkaMessageListenerContainer`), qui considère le message comme non traité.
-4. Le `DefaultErrorHandler` de Spring Kafka **relit et rejoue le message depuis le début** (`Seek to current after exception`), donc **ré-exécute toute la méthode, y compris la sauvegarde MongoDB**.
-5. Ce cycle se répète **10 fois** (`FixedBackOff{interval=0, currentAttempts=10, maxAttempts=9}`, backoff par défaut de Spring Kafka), créant **10 documents `Notification` dupliqués en base pour un seul événement métier**.
-6. Après épuisement des tentatives (« Backoff ... exhausted »), le message est abandonné **sans dead-letter queue configurée** — le client concerné **ne reçoit jamais son email**, silencieusement, sans aucune alerte exploitable.
+**Chaîne d'événements observée avant correction** (payload `payment-topic` avec un email client invalide, ex. `"pas-un-email"`) :
+1. Le listener `consumePaymentSuccessNotifications` sauvegardait la `Notification` en MongoDB, puis appelait `sendPaymentSuccessEmail` **de façon synchrone** (à cause du bug ci-dessus).
+2. `mailSender.send(...)` échouait avec `MailSendException` (adresse invalide, SMTP 501) — **exception non catchée** (le `catch (MessagingException e)` ne matchait pas ce type).
+3. L'exception remontait jusqu'au conteneur Kafka (`KafkaMessageListenerContainer`), qui considérait le message comme non traité.
+4. Le `DefaultErrorHandler` de Spring Kafka **relisait et rejouait le message depuis le début** (`Seek to current after exception`), donc **ré-exécutait toute la méthode, y compris la sauvegarde MongoDB**.
+5. Ce cycle se répétait **10 fois** (`FixedBackOff{interval=0, maxAttempts=9}`, backoff par défaut de Spring Kafka), créant **10 documents `Notification` dupliqués en base pour un seul événement métier**.
+6. Après épuisement des tentatives, le message était abandonné **sans dead-letter queue configurée** — le client concerné **ne recevait jamais son email**, silencieusement, sans aucune alerte exploitable.
 
-**Impact** :
-- Duplication de données en MongoDB (10 documents `Notification` pour 1 événement) dès qu'un email échoue.
-- Perte silencieuse et définitive de la notification pour le client concerné (pas de retry différé, pas de DLQ, pas de log `ERROR` distinct d'un cas nominal en dehors du message Kafka générique).
-- Ralentissement du traitement du topic pendant la tempête de retries (0 ms de backoff = boucle quasi immédiate mais bloquante pour ce message).
+**Correctifs appliqués** :
+1. `@EnableAsync` ajouté sur `NotificationApplication` — l'envoi d'email s'exécute désormais réellement sur un pool async dédié.
+2. `catch` élargi à `MailException` (classe parente Spring de `MailSendException`) en plus de `MessagingException` — défense en profondeur pour ne jamais laisser une erreur d'envoi remonter jusqu'au conteneur Kafka, même dans un scénario où `@Async` serait un jour désactivé.
 
-**Correctifs recommandés** (hors périmètre de cette mission de documentation, à valider avec toi avant implémentation) :
-- Ajouter `@EnableAsync` sur `NotificationApplication` pour que `@Async` ait enfin effet.
-- Élargir le `catch` à `MailException` (classe parente Spring de `MailSendException`) en plus de `MessagingException`, pour ne jamais laisser une erreur d'envoi remonter jusqu'au conteneur Kafka.
-- Configurer un `DeadLetterPublishingRecoverer` pour éviter la perte silencieuse après épuisement des tentatives.
+**Revalidation** : MailDev arrêté (panne SMTP simulée, email syntaxiquement valide pour isoler le test du fix #6 côté `payment-service`) → paiement envoyé → **1 seul document Mongo créé** (au lieu de 10), log `WARN` propre (`MailConnectException` catchée), thread `task-4` observé dans les logs (distinct du thread `container#0-0-C-1` du listener Kafka), confirmant l'exécution asynchrone.
+
+**Non fait** (au-delà du périmètre des 6 bugs, à considérer séparément si souhaité) : configurer un `DeadLetterPublishingRecoverer` pour tracer/rejouer plus tard les messages qui échoueraient malgré tout après plusieurs tentatives (filet de sécurité supplémentaire, non nécessaire pour corriger le bug tel que diagnostiqué).
 
 ## Points d'attention
 
-- Voir le bug critique ci-dessus (🔴 tempête de retries + doublons Mongo + perte silencieuse d'email, **confirmé en test réel Phase 3**) — **le point le plus important de toute la Phase 3**.
 - Pas d'endpoint HTTP → impossible de vérifier via un appel API qu'une notification a bien été traitée ; seule option d'observation : lire MongoDB directement ou l'UI MailDev (`http://localhost:1080`).
 - Constat de lecture de code (non re-testé isolément en Phase 3) : le `group-id` `paymentGroup,orderGroup` (avec une virgule) est probablement une **seule** valeur de group id littérale contenant une virgule (Spring ne découpe pas automatiquement une propriété `String` sur la virgule) — sans impact fonctionnel avéré ici (un seul `@Service` consommateur), mais à vérifier si un jour le traitement de `order-topic` et `payment-topic` doit être scalé indépendamment.

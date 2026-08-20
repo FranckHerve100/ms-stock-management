@@ -44,9 +44,9 @@ sequenceDiagram
     CUS-->>GW: 200 CustomerResponse / 404
     GW-->>ORD: 200 / 404
 
-    alt client introuvable (confirmé Phase 3)
-        Note over ORD: FeignException$NotFound non gérée<br/>(le code BusinessException est mort)
-        ORD-->>Client: 500 opaque (pas 400)
+    alt client introuvable
+        Note over ORD: ✅ corrigé 2026-08-20 : FeignException relayée<br/>(auparavant 500 opaque, code BusinessException mort)
+        ORD-->>Client: 404 "No customer found..."
     end
 
     ORD->>GW: POST /api/v1/products/purchase (RestTemplate)
@@ -54,9 +54,9 @@ sequenceDiagram
     PRD-->>GW: 200 ProductPurchaseResponse[] / 400 (stock/produit)
     GW-->>ORD: 200 / 400
 
-    alt erreur produit - stock insuffisant / introuvable (confirmé Phase 3)
-        Note over ORD: HttpClientErrorException non gérée
-        ORD-->>Client: 500 opaque (pas 400)
+    alt erreur produit - stock insuffisant / introuvable
+        Note over ORD: ✅ corrigé 2026-08-20 : HttpStatusCodeException relayée<br/>(auparavant 500 opaque)
+        ORD-->>Client: 400 (message métier relayé)
     end
 
     ORD->>ORD: sauvegarde Order + OrderLine (PostgreSQL)
@@ -84,7 +84,7 @@ flowchart LR
 
 - `order-service` publie sur `order-topic` **après** que `payment-service` a répondu avec succès (dernière étape du flux synchrone).
 - `payment-service` publie sur `payment-topic` **juste après** avoir persisté le paiement — indépendamment du flux `order-service` (peut aussi être déclenché par un appel direct à `POST /api/v1/payments`, hors flux commande).
-- Les deux flux Kafka sont **fire-and-forget** : aucun accusé de réception n'est renvoyé au flux synchrone, et un échec d'envoi d'email n'a **en principe** aucun impact sur la réponse HTTP de `POST /api/v1/orders` ou `POST /api/v1/payments` (ce qui reste vrai : la réponse HTTP n'est jamais affectée). **Mais côté `notification-service`, un échec d'envoi d'email déclenche en réalité une tempête de retries Kafka + des doublons MongoDB + une perte silencieuse de la notification — bug critique confirmé en Phase 3, voir [notification.md](api/notification.md#-bug-critique-confirmé-en-phase-3--tempête-de-retries-kafka--doublons-mongodb-sur-échec-demail).**
+- Les deux flux Kafka sont **fire-and-forget** : aucun accusé de réception n'est renvoyé au flux synchrone, et un échec d'envoi d'email n'a aucun impact sur la réponse HTTP de `POST /api/v1/orders` ou `POST /api/v1/payments`. ✅ Un échec d'envoi d'email déclenchait auparavant une tempête de retries Kafka + des doublons MongoDB + une perte silencieuse de la notification — **corrigé le 2026-08-20**, voir [notification.md](api/notification.md#-bug-critique-corrigé-le-2026-08-20--tempête-de-retries-kafka--doublons-mongodb-sur-échec-demail).
 
 ### Vue d'ensemble statique
 
@@ -123,14 +123,14 @@ flowchart TB
 
 ---
 
-## Points transverses — résultats Phase 3
+## Points transverses — résultats Phase 3 (mis à jour après corrections)
 
-> Cette section a été mise à jour après exécution réelle des tests (voir [TEST_REPORT.md](TEST_REPORT.md) pour le détail). Les points listés en Phase 2 comme « à vérifier » ont tous été confirmés.
+> Cette section a été mise à jour après exécution réelle des tests, puis après correction et revalidation des 6 bugs identifiés (voir [TEST_REPORT.md](TEST_REPORT.md) pour le détail complet).
 
-1. **Aucune authentification** — confirmé : aucun 401/403 n'existe nulle part dans le backend.
-2. **"Paiement refusé" n'existe pas** — confirmé : `payment-service` accepte tout systématiquement (montant négatif, email invalide inclus), voir [payment.md](api/payment.md).
-3. **Incohérence des codes d'erreur "ressource introuvable"** — confirmé : `404` sur `customer`/`order`, `400` sur `product` (`GET /{product-id}`).
-4. **`POST /api/v1/orders` renvoie `500` opaque pour les 3 cas métier gérés en aval** (client/produit/stock) — confirmé en test réel, **le point le plus impactant pour un frontend** (aucun message exploitable, code identique pour 3 causes différentes).
-5. **🔴 Bug critique découvert en Phase 3** : un échec d'envoi d'email dans `notification-service` déclenche une tempête de retries Kafka (10 tentatives), duplique la notification en MongoDB à chaque tentative, puis abandonne silencieusement sans DLQ — voir [notification.md](api/notification.md).
-6. **🔴 Bug découvert en Phase 3** : le montant (`amount`) d'une commande n'est jamais persisté (`OrderMapper.toOrder()` incomplet) — toute commande créée a un `amount` absent en lecture, alors qu'il est correctement transmis au paiement.
-7. **CORS non configuré côté gateway** — non testé directement (nécessite un navigateur), signalé comme risque pour un frontend web sur une autre origine.
+1. **Aucune authentification** — confirmé : aucun 401/403 n'existe nulle part dans le backend (non concerné par les corrections, hors périmètre).
+2. **"Paiement refusé" n'existe pas** — confirmé : `payment-service` accepte toujours le paiement en tant que tel (la validation ajoutée rejette désormais les données structurellement invalides — montant négatif, email mal formé — mais il n'y a toujours aucune logique de refus métier), voir [payment.md](api/payment.md).
+3. ~~**Incohérence des codes d'erreur "ressource introuvable"**~~ — ✅ corrigé : `product-service` renvoie désormais `404` comme `customer`/`order`.
+4. ~~**`POST /api/v1/orders` renvoie `500` opaque pour les 3 cas métier gérés en aval**~~ — ✅ corrigé : `404` (client introuvable) et `400` (produit introuvable/stock insuffisant) avec messages métier relayés.
+5. ~~**🔴 Bug critique** : tempête de retries Kafka + doublons MongoDB sur échec d'email~~ — ✅ corrigé (`@EnableAsync` + catch élargi), voir [notification.md](api/notification.md).
+6. ~~**🔴 Bug** : montant (`amount`) d'une commande jamais persisté~~ — ✅ corrigé (`OrderMapper.toOrder()` complété).
+7. **CORS non configuré côté gateway** — non testé directement (nécessite un navigateur), signalé comme risque pour un frontend web sur une autre origine ; non corrigé (hors périmètre des 6 bugs).

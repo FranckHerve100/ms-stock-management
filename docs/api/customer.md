@@ -69,7 +69,7 @@ Content-Type: application/json
 
 - **Auth** : aucune
 - **Body** : `CustomerRequest` (`@Valid`) — **`id` obligatoire dans le body** (pas de `{customer-id}` dans l'URL ; design non-RESTful à noter)
-- **Comportement** : mise à jour partielle — seuls `firstname`, `email` et `address` sont fusionnés s'ils sont non vides (`lastname` est accepté par le DTO mais **n'est jamais appliqué** par `CustomerService.mergeCustomer` — incohérence de code à signaler)
+- **Comportement** : mise à jour partielle — `firstname`, `lastname`, `email` et `address` sont fusionnés s'ils sont non vides. ✅ **Corrigé le 2026-08-20** : `lastname` était auparavant accepté par le DTO mais jamais appliqué par `CustomerService.mergeCustomer` (bug #5 du [rapport de tests](../TEST_REPORT.md#corrections-apportées-et-revalidées)) — le merge est désormais complet.
 - **Réponse `202 Accepted`** : corps vide
 - **Réponse `400 Bad Request`** : `ErrorResponse` si le body ne respecte pas les contraintes `@NotNull`/`@Email` (mêmes règles qu'à la création, y compris sur un update partiel)
 - **Réponse `404 Not Found`** : texte brut (ex. `"Cannot update customer:: No customer found with the provided ID: <id>"`) si `id` ne correspond à aucun client
@@ -105,9 +105,9 @@ Content-Type: application/json
 
 ---
 
-## Points d'attention (constats code, à vérifier en Phase 3)
+## Points d'attention
 
-- `PUT` ignore silencieusement `lastname` (bug potentiel côté service).
-- `DELETE` ne renvoie jamais `404`, même sur un id inexistant.
+- ~~`PUT` ignore silencieusement `lastname`~~ — ✅ corrigé (voir ci-dessus).
+- `DELETE` ne renvoie jamais `404`, même sur un id inexistant (comportement volontairement laissé tel quel — non listé comme bug à corriger).
 - Aucune vérification n'existe qu'un client n'a pas de commandes en cours avant suppression (pas d'appel vers `order-service`).
 - Aucune pagination sur `GET /api/v1/customers` (tous les documents Mongo sont chargés en mémoire).

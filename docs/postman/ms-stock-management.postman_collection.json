@@ -1,0 +1,283 @@
+{
+  "info": {
+    "name": "ms-stock-management",
+    "description": "Collection reflétant les flows réellement exécutés et vérifiés en Phase 3 (docs/TEST_REPORT.md). Tous les appels passent par la gateway ({{gatewayUrl}}), jamais directement vers un service. Les scripts de test vérifient le COMPORTEMENT RÉEL CONFIRMÉ (y compris les bugs connus, annotés dans le nom de la requête et en commentaire), pas le comportement idéal attendu.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "gatewayUrl", "value": "http://localhost:8222" },
+    { "key": "customerId", "value": "" },
+    { "key": "orderId", "value": "" },
+    { "key": "productId", "value": "1" }
+  ],
+  "item": [
+    {
+      "name": "1. Catalogue produits",
+      "item": [
+        {
+          "name": "GET liste produits (nominal)",
+          "request": {
+            "method": "GET",
+            "url": "{{gatewayUrl}}/api/v1/products"
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "exec": [
+              "pm.test('200 OK', () => pm.response.to.have.status(200));",
+              "pm.test('liste non vide', () => pm.expect(pm.response.json().length).to.be.above(0));"
+            ]}
+          }]
+        },
+        {
+          "name": "GET produit par id (nominal)",
+          "request": {
+            "method": "GET",
+            "url": "{{gatewayUrl}}/api/v1/products/{{productId}}"
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "exec": [
+              "pm.test('200 OK', () => pm.response.to.have.status(200));",
+              "pm.test('id correspond', () => pm.expect(pm.response.json().id).to.eql(Number(pm.variables.get('productId'))));"
+            ]}
+          }]
+        },
+        {
+          "name": "GET produit introuvable [BUG connu: 400 au lieu de 404]",
+          "request": {
+            "method": "GET",
+            "url": "{{gatewayUrl}}/api/v1/products/999999"
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "exec": [
+              "pm.test('400 (attendu 404, comportement réel confirmé Phase 3)', () => pm.response.to.have.status(400));"
+            ]}
+          }]
+        }
+      ]
+    },
+    {
+      "name": "2. Gestion client",
+      "item": [
+        {
+          "name": "POST créer client (nominal)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{gatewayUrl}}/api/v1/customers",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"firstname\": \"Franck\",\n  \"lastname\": \"Tchana\",\n  \"email\": \"franck.tchana@example.com\",\n  \"address\": { \"street\": \"Rue de la Paix\", \"houseNumber\": \"12\", \"zipCode\": \"75002\" }\n}"
+            }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "exec": [
+              "pm.test('200 OK', () => pm.response.to.have.status(200));",
+              "pm.collectionVariables.set('customerId', pm.response.text().replace(/\"/g, ''));"
+            ]}
+          }]
+        },
+        {
+          "name": "POST créer client (validation: email invalide)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{gatewayUrl}}/api/v1/customers",
+            "body": { "mode": "raw", "raw": "{\n  \"firstname\": \"Test\",\n  \"lastname\": \"Invalide\",\n  \"email\": \"pas-un-email\"\n}" }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "exec": [
+              "pm.test('400 Bad Request', () => pm.response.to.have.status(400));",
+              "pm.test('erreur sur le champ email', () => pm.expect(pm.response.json().errors).to.have.property('email'));"
+            ]}
+          }]
+        },
+        {
+          "name": "GET client par id (nominal)",
+          "request": { "method": "GET", "url": "{{gatewayUrl}}/api/v1/customers/{{customerId}}" },
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('200 OK', () => pm.response.to.have.status(200));"
+          ]}}]
+        },
+        {
+          "name": "GET client introuvable",
+          "request": { "method": "GET", "url": "{{gatewayUrl}}/api/v1/customers/id-inexistant" },
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('404 Not Found', () => pm.response.to.have.status(404));"
+          ]}}]
+        },
+        {
+          "name": "GET exists (nominal)",
+          "request": { "method": "GET", "url": "{{gatewayUrl}}/api/v1/customers/exists/{{customerId}}" },
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('200 OK, true', () => { pm.response.to.have.status(200); pm.expect(pm.response.text()).to.eql('true'); });"
+          ]}}]
+        },
+        {
+          "name": "PUT mise à jour (nominal) [BUG connu: lastname ignoré]",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{gatewayUrl}}/api/v1/customers",
+            "body": { "mode": "raw", "raw": "{\n  \"id\": \"{{customerId}}\",\n  \"firstname\": \"FranckModifie\",\n  \"lastname\": \"NeDevraitPasChanger\",\n  \"email\": \"franck.tchana@example.com\"\n}" }
+          },
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('202 Accepted', () => pm.response.to.have.status(202));"
+          ]}}]
+        },
+        {
+          "name": "PUT id inexistant (payload complet)",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{gatewayUrl}}/api/v1/customers",
+            "body": { "mode": "raw", "raw": "{\n  \"id\": \"id-inexistant\",\n  \"firstname\": \"X\",\n  \"lastname\": \"Y\",\n  \"email\": \"x@x.com\"\n}" }
+          },
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('404 Not Found', () => pm.response.to.have.status(404));"
+          ]}}]
+        },
+        {
+          "name": "DELETE id inexistant [BUG connu: jamais 404]",
+          "request": { "method": "DELETE", "url": "{{gatewayUrl}}/api/v1/customers/id-totalement-bidon" },
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('202 (comportement réel, pas de vérification d\\'existence)', () => pm.response.to.have.status(202));"
+          ]}}]
+        }
+      ]
+    },
+    {
+      "name": "3. Passage de commande",
+      "item": [
+        {
+          "name": "POST créer commande (nominal)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{gatewayUrl}}/api/v1/orders",
+            "body": { "mode": "raw", "raw": "{\n  \"reference\": \"CMD-POSTMAN-0001\",\n  \"amount\": 199.98,\n  \"paymentMethod\": \"CREDIT_CARD\",\n  \"customerId\": \"{{customerId}}\",\n  \"products\": [ { \"productId\": {{productId}}, \"quantity\": 1 } ]\n}" }
+          },
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('200 OK', () => pm.response.to.have.status(200));",
+            "pm.collectionVariables.set('orderId', pm.response.text());"
+          ]}}]
+        },
+        {
+          "name": "GET commande par id [BUG connu: amount absent]",
+          "request": { "method": "GET", "url": "{{gatewayUrl}}/api/v1/orders/{{orderId}}" },
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('200 OK', () => pm.response.to.have.status(200));",
+            "pm.test('amount absent (bug confirmé Phase 3)', () => pm.expect(pm.response.json().amount).to.be.undefined);"
+          ]}}]
+        },
+        {
+          "name": "GET lignes de la commande",
+          "request": { "method": "GET", "url": "{{gatewayUrl}}/api/v1/order-lines/order/{{orderId}}" },
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('200 OK', () => pm.response.to.have.status(200));",
+            "pm.test('au moins une ligne', () => pm.expect(pm.response.json().length).to.be.above(0));"
+          ]}}]
+        },
+        {
+          "name": "GET liste des commandes (historique)",
+          "request": { "method": "GET", "url": "{{gatewayUrl}}/api/v1/orders" },
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('200 OK', () => pm.response.to.have.status(200));"
+          ]}}]
+        },
+        {
+          "name": "GET commande introuvable",
+          "request": { "method": "GET", "url": "{{gatewayUrl}}/api/v1/orders/999999" },
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('404 Not Found', () => pm.response.to.have.status(404));"
+          ]}}]
+        }
+      ]
+    },
+    {
+      "name": "4. Commande en erreur [BUG critique: 500 générique]",
+      "item": [
+        {
+          "name": "POST commande, client introuvable -> 500 (attendu naïvement 400)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{gatewayUrl}}/api/v1/orders",
+            "body": { "mode": "raw", "raw": "{\n  \"reference\": \"CMD-ERR-CLIENT\",\n  \"amount\": 50,\n  \"paymentMethod\": \"VISA\",\n  \"customerId\": \"id-client-bidon\",\n  \"products\": [ { \"productId\": {{productId}}, \"quantity\": 1 } ]\n}" }
+          },
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('500 (bug confirmé Phase 3, FeignException$NotFound non gérée)', () => pm.response.to.have.status(500));"
+          ]}}]
+        },
+        {
+          "name": "POST commande, produit introuvable -> 500",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{gatewayUrl}}/api/v1/orders",
+            "body": { "mode": "raw", "raw": "{\n  \"reference\": \"CMD-ERR-PRODUIT\",\n  \"amount\": 50,\n  \"paymentMethod\": \"VISA\",\n  \"customerId\": \"{{customerId}}\",\n  \"products\": [ { \"productId\": 999999, \"quantity\": 1 } ]\n}" }
+          },
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('500 (HttpClientErrorException non gérée)', () => pm.response.to.have.status(500));"
+          ]}}]
+        },
+        {
+          "name": "POST commande, stock insuffisant -> 500",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{gatewayUrl}}/api/v1/orders",
+            "body": { "mode": "raw", "raw": "{\n  \"reference\": \"CMD-ERR-STOCK\",\n  \"amount\": 50,\n  \"paymentMethod\": \"VISA\",\n  \"customerId\": \"{{customerId}}\",\n  \"products\": [ { \"productId\": {{productId}}, \"quantity\": 5000 } ]\n}" }
+          },
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('500 (HttpClientErrorException non gérée)', () => pm.response.to.have.status(500));"
+          ]}}]
+        }
+      ]
+    },
+    {
+      "name": "5. Paiement direct",
+      "item": [
+        {
+          "name": "POST paiement (nominal) [pas de logique de refus]",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{gatewayUrl}}/api/v1/payments",
+            "body": { "mode": "raw", "raw": "{\n  \"amount\": 42.50,\n  \"paymentMethod\": \"PAYPAL\",\n  \"orderId\": 999,\n  \"orderReference\": \"CMD-DIRECT-POSTMAN\",\n  \"customer\": { \"id\": \"{{customerId}}\", \"firstname\": \"Franck\", \"lastname\": \"Tchana\", \"email\": \"franck.tchana@example.com\" }\n}" }
+          },
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('200 OK (toujours accepté, aucun cas de refus)', () => pm.response.to.have.status(200));"
+          ]}}]
+        },
+        {
+          "name": "POST paiement, montant négatif [BUG connu: accepté sans validation]",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{gatewayUrl}}/api/v1/payments",
+            "body": { "mode": "raw", "raw": "{\n  \"amount\": -100,\n  \"paymentMethod\": \"PAYPAL\",\n  \"orderId\": 999,\n  \"orderReference\": \"CMD-NEGATIF-POSTMAN\",\n  \"customer\": { \"id\": \"{{customerId}}\", \"firstname\": \"Franck\", \"lastname\": \"Tchana\", \"email\": \"franck.tchana@example.com\" }\n}" }
+          },
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('200 (aucune validation métier, comportement réel confirmé)', () => pm.response.to.have.status(200));"
+          ]}}]
+        },
+        {
+          "name": "POST paiement, email client invalide [BUG CRITIQUE: déclenche tempête de retries + doublons Mongo côté notification-service]",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{gatewayUrl}}/api/v1/payments",
+            "body": { "mode": "raw", "raw": "{\n  \"amount\": 10,\n  \"paymentMethod\": \"PAYPAL\",\n  \"orderId\": 999,\n  \"orderReference\": \"CMD-EMAIL-INVALIDE-POSTMAN\",\n  \"customer\": { \"id\": \"{{customerId}}\", \"firstname\": \"Franck\", \"lastname\": \"Tchana\", \"email\": \"pas-un-email\" }\n}" }
+          },
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('200 (le paiement lui-même réussit ; le bug se produit de façon asynchrone côté notification-service, voir docs/TEST_REPORT.md)', () => pm.response.to.have.status(200));"
+          ]}}]
+        }
+      ]
+    }
+  ]
+}
